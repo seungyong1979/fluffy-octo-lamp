@@ -22,6 +22,10 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" />
   <!-- lamejs: 로컬 번들 (오프라인/웹 모두 지원) -->
   <script src="js/lame.min.js"></script>
+  <!-- RNNoise WASM -->
+  <script src="js/wasm/rnnoise.js"></script>
+  <!-- JSZip (배치 변환) -->
+  <script src="js/jszip.min.js"></script>
 </head>
 <body>
   <div class="app-container">
@@ -108,6 +112,56 @@
       </section>
 
       <!-- ════════════════════════════════
+           STEP 1.5 : 배치 변환 (다중 파일)
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-batch">
+        <div class="step-badge">BATCH</div>
+        <h2><i class="fas fa-layer-group"></i> 다중 파일 배치 변환</h2>
+
+        <div class="batch-bar">
+          <div class="batch-info">
+            <i class="fas fa-info-circle"></i>
+            <span>여러 WAV 파일을 한 번에 MP3로 변환하고 ZIP으로 다운로드합니다</span>
+          </div>
+          <label class="btn btn-batch-add" id="btnBatchAdd">
+            <i class="fas fa-plus"></i> WAV 파일 추가
+            <input type="file" id="batchFileInput" accept=".wav,audio/wav" multiple hidden />
+          </label>
+        </div>
+
+        <div class="batch-queue hidden" id="batchQueue">
+          <div class="batch-queue-header">
+            <span class="batch-queue-title" id="batchQueueCount">0개 파일</span>
+            <div class="batch-queue-actions">
+              <button class="btn-text" id="btnBatchClear"><i class="fas fa-trash"></i> 전체 삭제</button>
+            </div>
+          </div>
+          <div class="batch-list" id="batchList"></div>
+
+          <div class="batch-controls">
+            <button class="btn btn-batch-convert" id="btnBatchConvert" disabled>
+              <i class="fas fa-bolt"></i>
+              <span id="btnBatchText">배치 변환 시작</span>
+            </button>
+          </div>
+
+          <div class="batch-progress-wrap hidden" id="batchProgressWrap">
+            <div class="batch-progress-info">
+              <span id="batchProgressLabel">변환 중...</span>
+              <span id="batchProgressCount">0 / 0</span>
+            </div>
+            <div class="batch-progress-bar-bg">
+              <div class="batch-progress-bar" id="batchProgressBar" style="width:0%"></div>
+            </div>
+          </div>
+
+          <a class="btn btn-batch-download hidden" id="btnBatchDownload" download="simda_batch.zip">
+            <i class="fas fa-file-archive"></i> ZIP 일괄 다운로드
+          </a>
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
            STEP 2 : 노이즈·음질 설정
       ════════════════════════════════ -->
       <section class="card step-card" id="step-options">
@@ -149,6 +203,39 @@
         </div>
 
         <div class="options-grid">
+
+          <!-- ── AI 노이즈 제거 ── -->
+          <div class="option-group ai-option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableAINoise" />
+                <span class="toggle-slider"></span>
+                <span class="option-title">
+                  <i class="fas fa-robot"></i> AI 노이즈 제거
+                  <span class="badge-ai">AI</span>
+                </span>
+              </label>
+              <span class="option-desc">RNNoise 신경망 기반 배경 소음 자동 제거</span>
+            </div>
+            <div id="aiNoiseOptions" style="opacity:.35;pointer-events:none">
+              <div class="ai-status-bar" id="aiStatusBar">
+                <i class="fas fa-circle-notch fa-spin" id="aiStatusIcon"></i>
+                <span id="aiStatusText">AI 엔진 대기 중...</span>
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">억제 강도 (Strength)</span>
+                  <span class="slider-val" id="aiStrengthVal">80%</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮을수록 자연스러운 억제</span>
+                  <span class="dir-right">높을수록 강한 노이즈 제거 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="aiStrength" min="0" max="100" value="80" step="5" />
+                <p class="slider-tip">💡 음성 녹음: 80~100%. 음악이 포함된 경우 40~60% 권장.</p>
+              </div>
+            </div>
+          </div>
 
           <!-- ── 노이즈 게이트 ── -->
           <div class="option-group">
@@ -357,6 +444,34 @@
       </section>
 
       <!-- ════════════════════════════════
+           STEP 2.3 : 스펙트럼 분석기
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-spectrum">
+        <div class="step-badge">SPECTRUM</div>
+        <h2><i class="fas fa-chart-bar"></i> 실시간 스펙트럼 분석기</h2>
+
+        <div class="spectrum-controls">
+          <div class="spectrum-mode-group">
+            <button class="btn-mode active" data-mode="combined" id="modeCombined">
+              <i class="fas fa-th-large"></i> 통합
+            </button>
+            <button class="btn-mode" data-mode="bar" id="modeBar">
+              <i class="fas fa-chart-bar"></i> 주파수
+            </button>
+            <button class="btn-mode" data-mode="scope" id="modeScope">
+              <i class="fas fa-wave-square"></i> 파형
+            </button>
+          </div>
+          <div class="spectrum-tip">재생 버튼을 누르면 실시간으로 표시됩니다</div>
+        </div>
+
+        <div class="spectrum-canvas-wrap" id="spectrumWrap">
+          <canvas id="spectrumCanvas"></canvas>
+          <div class="spectrum-labels-bottom" id="spectrumLabels"></div>
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
            STEP 2.5 : 페이드 인/아웃
       ════════════════════════════════ -->
       <section class="card step-card" id="step-fade">
@@ -544,6 +659,44 @@
               <div><span class="stat-label">압축률</span><span class="stat-val" id="compRatioResult">—</span></div>
             </div>
           </div>
+          <!-- A/B 비교 재생 -->
+          <div class="ab-compare-box" id="abCompareBox">
+            <div class="ab-header">
+              <i class="fas fa-exchange-alt"></i>
+              <span>A/B 비교 재생</span>
+              <span class="ab-hint">원본과 변환본을 실시간 전환</span>
+            </div>
+            <div class="ab-controls">
+              <button class="btn btn-ab btn-ab-a active" id="btnABa">
+                <span class="ab-label">A</span>
+                <span>원본 WAV</span>
+              </button>
+              <div class="ab-divider">
+                <div class="ab-indicator" id="abIndicator"></div>
+              </div>
+              <button class="btn btn-ab btn-ab-b" id="btnABb">
+                <span class="ab-label">B</span>
+                <span>변환 MP3</span>
+              </button>
+            </div>
+            <div class="ab-player">
+              <button class="btn btn-ab-play" id="btnABplay">
+                <i class="fas fa-play"></i> 재생
+              </button>
+              <button class="btn btn-ab-stop hidden" id="btnABstop">
+                <i class="fas fa-stop"></i> 정지
+              </button>
+              <div class="ab-progress-wrap">
+                <div class="ab-progress-bar" id="abProgressBar" style="width:0%"></div>
+              </div>
+              <div class="ab-time" id="abTime">0.0s</div>
+            </div>
+            <div class="ab-now-playing" id="abNowPlaying">
+              <span class="ab-badge" id="abBadge">A</span>
+              <span id="abNowText">원본 WAV 재생 중</span>
+            </div>
+          </div>
+
           <div class="audio-preview">
             <h3><i class="fas fa-headphones"></i> 결과 미리 듣기</h3>
             <audio id="resultAudio" controls></audio>
@@ -582,7 +735,10 @@
     </footer>
   </div>
 
-  <!-- lamejs fallback: CDN이 로컬보다 늦게 오는 경우를 위한 안전망 제거 (로컬 우선) -->
+  <!-- 기능 모듈 -->
+  <script src="js/rnnoise-processor.js"></script>
+  <script src="js/spectrum-analyzer.js"></script>
+  <!-- 메인 앱 -->
   <script src="js/app.js"></script>
 </body>
 </html>
