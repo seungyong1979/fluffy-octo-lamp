@@ -214,19 +214,40 @@ async function handleFile(file){
   fileInfoEl.classList.remove('hidden');
   stepResult.classList.add('hidden');
   updateConvertBtn();
+
+  // 대용량 파일 경고 (웹 환경에서 메모리 제한 안내)
+  const MB = file.size / 1048576;
+  if(MB > 200) {
+    showToast(`파일 크기가 ${MB.toFixed(0)}MB입니다. 처리에 시간이 걸릴 수 있습니다.`, 'info', 5000);
+  }
+
   try {
+    fileMetaEl.textContent=`크기: ${formatSize(file.size)} — 디코딩 중...`;
     const ab=await file.arrayBuffer();
-    const ac=new AudioContext();
+    // iOS Safari 등 모바일 브라우저 호환: AudioContext 생성 전 사용자 제스처 불필요 구간에서 처리
+    const ac=new (window.AudioContext||window.webkitAudioContext)();
     decodedBuffer=await ac.decodeAudioData(ab); totalDuration=decodedBuffer.duration; ac.close();
     fileMetaEl.textContent=`크기: ${formatSize(file.size)} | 길이: ${fmtSec(totalDuration)} | ${decodedBuffer.numberOfChannels}채널 | ${decodedBuffer.sampleRate.toLocaleString()} Hz`;
     selStart=0; selEnd=totalDuration;
-    drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    // 파형 그리기는 레이아웃 완료 후 실행 (모바일 레이아웃 안정화)
+    requestAnimationFrame(()=>{
+      drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    });
     updateConvertBtn();
     btnPreviewSel.disabled=false; btnRtPlay.disabled=false; btnAutoOpt.disabled=false;
     btnFadePreview.disabled=false;
     rpStatus.textContent='슬라이더를 조정하면 실시간으로 소리가 바뀝니다';
     autoOptStatus.textContent='';
-  } catch(e){ showToast('WAV 파일 읽기 오류: '+e.message); }
+  } catch(e){
+    let msg = 'WAV 파일 읽기 오류: '+e.message;
+    if(e.name==='EncodingError'||e.message.includes('decode')){
+      msg = '지원하지 않는 WAV 형식입니다. 표준 PCM WAV 파일을 사용해주세요.';
+    } else if(e.message.includes('memory')||e.message.includes('ArrayBuffer')){
+      msg = '파일이 너무 커서 메모리가 부족합니다. 더 작은 파일을 사용해주세요.';
+    }
+    fileMetaEl.textContent='파일 읽기 실패';
+    showToast(msg);
+  }
 }
 
 btnRemoveFile.addEventListener('click', ()=>{
@@ -303,10 +324,11 @@ function updateConvertRangeInfo(){
 /* ══════════════════════════════════════════════
    파형 드래그
 ══════════════════════════════════════════════ */
+/* ── 마우스 드래그 ── */
 waveformWrap.addEventListener('mousedown', e=>{
   if(!decodedBuffer) return; e.preventDefault();
   const rect=waveformWrap.getBoundingClientRect(), x=e.clientX-rect.left, W=rect.width;
-  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W, HZ=12;
+  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W, HZ=16;
   if(Math.abs(x-pS)<HZ) dragMode='left';
   else if(Math.abs(x-pE)<HZ) dragMode='right';
   else{ dragMode='new'; dragStartX=x; selStart=selEnd=clamp((x/W)*totalDuration,0,totalDuration); }
@@ -322,21 +344,44 @@ document.addEventListener('mousemove', e=>{
   updateSelectionUI();
 });
 document.addEventListener('mouseup', ()=>{ dragMode=null; });
+
+/* ── 터치 드래그 (모바일 최적화) ── */
+// 터치 핸들 영역을 더 넓게 (모바일 손가락 고려)
+const TOUCH_HZ = 28; // 터치 허용 오차 픽셀
+
 waveformWrap.addEventListener('touchstart', e=>{
   if(!decodedBuffer) return;
+  // 멀티터치 무시 (구간 선택은 단일 터치)
+  if(e.touches.length > 1) return;
   const touch=e.touches[0], rect=waveformWrap.getBoundingClientRect();
-  dragMode='new'; dragStartX=touch.clientX-rect.left;
-  selStart=selEnd=clamp((dragStartX/rect.width)*totalDuration,0,totalDuration);
+  const x=touch.clientX-rect.left, W=rect.width;
+  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W;
+  if(Math.abs(x-pS)<TOUCH_HZ)      { dragMode='left';  e.preventDefault(); }
+  else if(Math.abs(x-pE)<TOUCH_HZ) { dragMode='right'; e.preventDefault(); }
+  else {
+    dragMode='new'; dragStartX=x;
+    selStart=selEnd=clamp((x/W)*totalDuration,0,totalDuration);
+  }
   updateSelectionUI();
-},{passive:true});
+},{ passive: false });
+
 waveformWrap.addEventListener('touchmove', e=>{
   if(!dragMode||!decodedBuffer) return;
+  if(e.touches.length > 1) return;
+  e.preventDefault(); // 스크롤 방지 (드래그 중)
   const touch=e.touches[0], rect=waveformWrap.getBoundingClientRect();
-  const x=clamp(touch.clientX-rect.left,0,rect.width), t=clamp((x/rect.width)*totalDuration,0,totalDuration);
-  const a=clamp((dragStartX/rect.width)*totalDuration,0,totalDuration);
-  selStart=Math.min(a,t); selEnd=Math.max(a,t); updateSelectionUI();
-},{passive:true});
-waveformWrap.addEventListener('touchend',()=>{ dragMode=null; });
+  const x=clamp(touch.clientX-rect.left,0,rect.width), W=rect.width;
+  const t=clamp((x/W)*totalDuration,0,totalDuration);
+  if(dragMode==='new'){
+    const a=clamp((dragStartX/W)*totalDuration,0,totalDuration);
+    selStart=Math.min(a,t); selEnd=Math.max(a,t);
+  } else if(dragMode==='left')  selStart=clamp(t,0,selEnd-0.05);
+    else if(dragMode==='right') selEnd  =clamp(t,selStart+0.05,totalDuration);
+  updateSelectionUI();
+},{ passive: false });
+
+waveformWrap.addEventListener('touchend', e=>{ dragMode=null; });
+waveformWrap.addEventListener('touchcancel', e=>{ dragMode=null; });
 
 btnSelectAll.addEventListener('click', ()=>{ if(!decodedBuffer) return; selStart=0; selEnd=totalDuration; updateSelectionUI(); });
 rangeStartEl.addEventListener('change', ()=>{ if(!decodedBuffer) return; selStart=clamp(parseFloat(rangeStartEl.value)||0,0,selEnd-0.05); updateSelectionUI(); });
@@ -713,26 +758,42 @@ function applyAutoSettings(r){
 }
 
 /* ══════════════════════════════════════════════
-   lamejs 로드
+   lamejs 로드 (로컬 번들 우선, CDN 폴백)
 ══════════════════════════════════════════════ */
 async function loadLame(){
+  // 이미 로컬 script 태그로 로드된 경우 즉시 완료
+  if(typeof lamejs !== 'undefined'){
+    lameLoaded = true;
+    engineProgressBar.style.width='100%';
+    engineStatusIcon.className='fas fa-check-circle';
+    engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
+    updateConvertBtn(); return;
+  }
   return new Promise((resolve,reject)=>{
     if(lameLoaded){ resolve(); return; }
     engineStatusText.textContent='MP3 인코더(lamejs) 로딩 중...';
     engineProgressBar.style.width='20%';
-    const s=document.createElement('script');
-    s.src='https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';
-    s.onload=()=>{
-      if(typeof lamejs!=='undefined'){
-        lameLoaded=true;
-        engineProgressBar.style.width='100%';
-        engineStatusIcon.className='fas fa-check-circle';
-        engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
-        updateConvertBtn(); resolve();
-      } else reject(new Error('lamejs 객체 없음'));
-    };
-    s.onerror=()=>reject(new Error('lamejs 로드 실패'));
-    document.head.appendChild(s);
+
+    // 로컬 파일 시도 → 실패 시 CDN 폴백
+    function tryLoad(src, onFail){
+      const s=document.createElement('script');
+      s.src=src;
+      s.onload=()=>{
+        if(typeof lamejs!=='undefined'){
+          lameLoaded=true;
+          engineProgressBar.style.width='100%';
+          engineStatusIcon.className='fas fa-check-circle';
+          engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
+          updateConvertBtn(); resolve();
+        } else { if(onFail) onFail(); else reject(new Error('lamejs 객체 없음')); }
+      };
+      s.onerror=()=>{ if(onFail) onFail(); else reject(new Error('lamejs 로드 실패')); };
+      document.head.appendChild(s);
+    }
+    tryLoad('js/lame.min.js', ()=>{
+      engineStatusText.textContent='CDN에서 MP3 인코더 로딩 중...';
+      tryLoad('https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js', null);
+    });
   });
 }
 
@@ -951,6 +1012,29 @@ function showToast(msg,type='error',dur=4000){
   toastMsg.textContent=msg; toast.className=`toast${type==='info'?' info':''}`;
   clearTimeout(_tt); _tt=setTimeout(()=>toast.classList.add('hidden'),dur);
 }
+
+/* ══════════════════════════════════════════════
+   창 리사이즈 시 파형 재그리기 (반응형)
+══════════════════════════════════════════════ */
+let _resizeTimer=null;
+window.addEventListener('resize', ()=>{
+  clearTimeout(_resizeTimer);
+  _resizeTimer=setTimeout(()=>{
+    if(decodedBuffer){
+      drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    } else {
+      drawFadePreview();
+    }
+  }, 200);
+});
+
+/* ══════════════════════════════════════════════
+   iOS Safari AudioContext 자동 재개 (사용자 제스처 후)
+══════════════════════════════════════════════ */
+document.addEventListener('touchstart', ()=>{
+  // iOS에서 AudioContext가 suspended 상태일 때 resume
+  if(rtAudioCtx && rtAudioCtx.state === 'suspended') rtAudioCtx.resume();
+}, { once: false, passive: true });
 
 /* ══════════════════════════════════════════════
    초기화

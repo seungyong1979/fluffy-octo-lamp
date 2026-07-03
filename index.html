@@ -2,12 +2,26 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="theme-color" content="#0f1117" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SIMDA Converter" />
+  <meta name="description" content="WAV 파일을 MP3로 변환하는 브라우저 전용 오디오 변환기. 노이즈 제거, 음질 향상, 구간 선택, 페이드 효과 지원." />
+  <!-- Open Graph -->
+  <meta property="og:title" content="SIMDA Sound Converter — WAV→MP3 변환기" />
+  <meta property="og:description" content="브라우저에서 바로 WAV를 MP3로 변환. 파일이 외부로 전송되지 않습니다." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <title>SIMDA Sound Converter — 심다 사운드 변환기</title>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" />
+  <!-- lamejs: 로컬 번들 (오프라인/웹 모두 지원) -->
+  <script src="js/lame.min.js"></script>
 </head>
 <body>
   <div class="app-container">
@@ -568,6 +582,7 @@
     </footer>
   </div>
 
+  <!-- lamejs fallback: CDN이 로컬보다 늦게 오는 경우를 위한 안전망 제거 (로컬 우선) -->
   <script src="js/app.js"></script>
 </body>
 </html>
