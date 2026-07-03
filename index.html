@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIMDA Sound Converter — 심다 사운드 변환기</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" />
+</head>
+<body>
+  <div class="app-container">
+
+    <header class="app-header">
+      <div class="header-icon"><i class="fas fa-wave-square"></i></div>
+      <div class="brand-name">SIMDA Sound Converter</div>
+      <div class="brand-name-ko">심다 사운드 변환기</div>
+      <p class="header-sub">노이즈 제거 &amp; 음질 향상 &amp; 구간 선택 &amp; 페이드 효과 &amp; MP3 변환</p>
+      <div class="local-badge"><i class="fas fa-lock"></i> 파일이 외부로 전송되지 않습니다</div>
+    </header>
+
+    <main class="main-content">
+
+      <!-- ════════════════════════════════
+           STEP 1 : 파일 선택 & 구간
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-upload">
+        <div class="step-badge">STEP 1</div>
+        <h2><i class="fas fa-file-audio"></i> WAV 파일 선택</h2>
+
+        <div class="drop-zone" id="dropZone">
+          <input type="file" id="fileInput" accept=".wav,audio/wav,audio/x-wav" hidden />
+          <div class="drop-icon"><i class="fas fa-cloud-upload-alt"></i></div>
+          <p class="drop-text">WAV 파일을 여기에 드래그하거나</p>
+          <button class="btn btn-primary" id="btnSelectFile">
+            <i class="fas fa-folder-open"></i> 파일 선택
+          </button>
+          <p class="drop-hint">지원 형식: .wav | 크기 제한 없음</p>
+        </div>
+
+        <div class="file-info hidden" id="fileInfo">
+          <div class="file-info-row">
+            <i class="fas fa-file-audio file-icon"></i>
+            <div class="file-details">
+              <span class="file-name" id="fileName"></span>
+              <span class="file-meta" id="fileMeta"></span>
+            </div>
+            <button class="btn-icon" id="btnRemoveFile" title="파일 제거"><i class="fas fa-times"></i></button>
+          </div>
+
+          <div class="waveform-section">
+            <div class="waveform-label-row">
+              <span class="waveform-label"><i class="fas fa-cut"></i> 파형에서 드래그하여 구간 선택</span>
+              <button class="btn-text" id="btnSelectAll">전체 선택</button>
+            </div>
+            <div class="waveform-wrap" id="waveformWrap">
+              <canvas id="waveformCanvas"></canvas>
+              <div class="playhead" id="playhead"></div>
+              <div class="selection-overlay" id="selectionOverlay"></div>
+              <div class="sel-handle sel-handle-left"  id="selHandleL"></div>
+              <div class="sel-handle sel-handle-right" id="selHandleR"></div>
+              <!-- 페이드 오버레이 (시각화) -->
+              <canvas class="fade-canvas" id="fadeCanvas"></canvas>
+            </div>
+            <div class="timeline-ruler" id="timelineRuler"></div>
+
+            <div class="range-inputs">
+              <div class="range-input-group">
+                <label><i class="fas fa-play"></i> 시작</label>
+                <input type="number" id="rangeStart" min="0" step="0.1" value="0" /><span>초</span>
+              </div>
+              <div class="range-duration">
+                <i class="fas fa-arrows-alt-h"></i>
+                <span id="rangeDuration">—</span>
+              </div>
+              <div class="range-input-group">
+                <label><i class="fas fa-stop"></i> 종료</label>
+                <input type="number" id="rangeEnd" min="0" step="0.1" value="0" /><span>초</span>
+              </div>
+            </div>
+
+            <div class="preview-controls">
+              <button class="btn btn-preview" id="btnPreviewSel" disabled>
+                <i class="fas fa-headphones"></i> 선택 구간 미리 듣기
+              </button>
+              <button class="btn btn-stop-preview hidden" id="btnStopPreview">
+                <i class="fas fa-stop"></i> 정지
+              </button>
+              <div class="preview-time" id="previewTime"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
+           STEP 2 : 노이즈·음질 설정
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-options">
+        <div class="step-badge">STEP 2</div>
+        <h2><i class="fas fa-sliders-h"></i> 노이즈 제거 &amp; 음질 향상 설정</h2>
+
+        <!-- 실시간 미리듣기 바 -->
+        <div class="realtime-preview-bar">
+          <div class="rp-info">
+            <i class="fas fa-bolt"></i>
+            <span>슬라이더를 조정하면 <strong>실시간으로 소리가 바뀝니다</strong></span>
+          </div>
+          <div class="rp-controls">
+            <button class="btn btn-rp-play" id="btnRtPlay" disabled>
+              <i class="fas fa-play"></i> 실시간 재생
+            </button>
+            <button class="btn btn-rp-stop hidden" id="btnRtStop">
+              <i class="fas fa-stop"></i> 정지
+            </button>
+            <div class="rp-status" id="rpStatus">파일을 선택하면 활성화됩니다</div>
+          </div>
+        </div>
+
+        <!-- 자동 최적화 -->
+        <div class="auto-opt-bar">
+          <div class="auto-opt-info">
+            <i class="fas fa-magic"></i>
+            <div>
+              <strong>자동 최적화</strong>
+              <span>오디오를 분석하여 최적의 설정값을 자동으로 적용합니다</span>
+            </div>
+          </div>
+          <div class="auto-opt-right">
+            <span class="auto-opt-status" id="autoOptStatus"></span>
+            <button class="btn btn-auto-opt" id="btnAutoOpt" disabled>
+              <i class="fas fa-wand-magic-sparkles"></i> 자동 최적화
+            </button>
+          </div>
+        </div>
+
+        <div class="options-grid">
+
+          <!-- ── 노이즈 게이트 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableNoiseGate" checked />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-volume-mute"></i> 노이즈 게이트</span>
+              </label>
+              <span class="option-desc">설정 임계값 이하 소리를 자동 차단</span>
+            </div>
+            <div id="noiseGateOptions">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">임계값 (Threshold)</span>
+                  <span class="slider-val" id="noiseThresholdVal">-45 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 약한 잡음도 차단</span>
+                  <span class="dir-right">높일수록 강한 소리만 차단 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="noiseThreshold" min="-80" max="-20" value="-45" step="1" />
+                <p class="slider-tip">💡 배경 소음이 많을수록 왼쪽으로. 조용한 녹음은 오른쪽으로 설정하세요.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── 저역 잡음 제거 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableHighpass" checked />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-filter"></i> 저역 잡음 제거</span>
+              </label>
+              <span class="option-desc">설정 주파수 이하 저음 잡음을 차단</span>
+            </div>
+            <div id="highpassOptions">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">차단 주파수 (Highpass)</span>
+                  <span class="slider-val" id="highpassFreqVal">80 Hz</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 저음 보존</span>
+                  <span class="dir-right">높일수록 더 많은 저음 제거 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="highpassFreq" min="20" max="300" value="80" step="5" />
+                <p class="slider-tip">💡 에어컨·환기 소음 제거 시 오른쪽으로. 악기·음악은 왼쪽으로 유지하세요.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── 고역 잡음 제거 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableLowpass" checked />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-filter"></i> 고역 잡음 제거</span>
+              </label>
+              <span class="option-desc">설정 주파수 이상 고음 잡음을 차단</span>
+            </div>
+            <div id="lowpassOptions">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">차단 주파수 (Lowpass)</span>
+                  <span class="slider-val" id="lowpassFreqVal">16,000 Hz</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 고음 잡음 강하게 제거</span>
+                  <span class="dir-right">높일수록 고음 보존 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="lowpassFreq" min="8000" max="20000" value="16000" step="500" />
+                <p class="slider-tip">💡 "쉬~" 하는 히스 노이즈가 심할 때 왼쪽으로. 음질 손실 없이 16,000Hz 권장.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── 다이나믹 컴프레서 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableCompressor" checked />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-compress-alt"></i> 다이나믹 컴프레서</span>
+              </label>
+              <span class="option-desc">큰 소리는 줄이고 작은 소리는 키워 균일하게</span>
+            </div>
+            <div id="compressorOptions">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">임계값 (Threshold)</span>
+                  <span class="slider-val" id="compThresholdVal">-24 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 더 많은 소리에 압축</span>
+                  <span class="dir-right">높일수록 큰 소리만 압축 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="compThreshold" min="-60" max="0" value="-24" step="1" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">압축 비율 (Ratio)</span>
+                  <span class="slider-val" id="compRatioVal">4 : 1</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 자연스러운 압축</span>
+                  <span class="dir-right">높일수록 강한 음량 균일화 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="compRatio" min="1" max="20" value="4" step="0.5" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">무릎 부드러움 (Knee)</span>
+                  <span class="slider-val" id="compKneeVal">10 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 압축 시작이 급격함</span>
+                  <span class="dir-right">높일수록 압축이 부드럽게 시작 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="compKnee" min="0" max="40" value="10" step="1" />
+                <p class="slider-tip">💡 음성 녹음: Ratio 3~6, Threshold -20~-30. 음악: Ratio 2~4 권장.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── EQ 음질 향상 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableEQ" checked />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-music"></i> EQ 음질 향상</span>
+              </label>
+              <span class="option-desc">주파수 대역별 음량을 올리거나 내림</span>
+            </div>
+            <div id="eqOptions">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">저역 (200 Hz · 따뜻함/두께감)</span>
+                  <span class="slider-val" id="eqLowVal">+2 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 저음 감소 (얇아짐)</span>
+                  <span class="dir-right">높일수록 저음 증가 (두꺼워짐) <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="eqLow" min="-12" max="12" value="2" step="0.5" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">중역 (1 kHz · 명료도/존재감)</span>
+                  <span class="slider-val" id="eqMidVal">0 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 소리가 멀어지는 느낌</span>
+                  <span class="dir-right">높일수록 목소리·악기가 선명 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="eqMid" min="-12" max="12" value="0" step="0.5" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">고역 (8 kHz · 선명함/공기감)</span>
+                  <span class="slider-val" id="eqHighVal">+3 dB</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 낮출수록 고음 감소 (부드러워짐)</span>
+                  <span class="dir-right">높일수록 고음 증가 (선명해짐) <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="eqHigh" min="-12" max="12" value="3" step="0.5" />
+                <p class="slider-tip">💡 음성 명료도 향상: 중역 +2~3 dB. 음악 공기감: 고역 +2~4 dB 권장.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ── MP3 출력 설정 ── -->
+          <div class="option-group">
+            <div class="option-header">
+              <span class="option-title"><i class="fas fa-cog"></i> MP3 출력 설정</span>
+              <span class="option-desc">변환될 MP3 파일의 품질 설정</span>
+            </div>
+            <div class="slider-group">
+              <div class="select-row">
+                <div class="select-label-row">
+                  <label>비트레이트 (Bitrate)</label>
+                </div>
+                <select id="mp3Bitrate" class="select-input">
+                  <option value="128">128 kbps — 표준 (파일 작음)</option>
+                  <option value="192">192 kbps — 고품질</option>
+                  <option value="256">256 kbps — 매우 높음</option>
+                  <option value="320" selected>320 kbps — 최고품질 (파일 큼)</option>
+                </select>
+                <p class="slider-tip">💡 숫자가 높을수록 음질이 좋고 파일 크기가 커집니다.</p>
+              </div>
+              <div class="select-row">
+                <label>샘플레이트 (Sample Rate)</label>
+                <select id="mp3SampleRate" class="select-input">
+                  <option value="44100" selected>44,100 Hz — CD 품질</option>
+                  <option value="48000">48,000 Hz — 방송 품질</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
+           STEP 2.5 : 페이드 인/아웃
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-fade">
+        <div class="step-badge">STEP 2.5</div>
+        <h2><i class="fas fa-chart-line"></i> 페이드 인 / 아웃 효과</h2>
+
+        <div class="fade-preview-bar">
+          <div class="fade-visual" id="fadeVisual">
+            <canvas id="fadePreviewCanvas"></canvas>
+          </div>
+          <div class="fade-preview-btns">
+            <button class="btn btn-preview" id="btnFadePreview" disabled>
+              <i class="fas fa-headphones"></i> 페이드 미리 듣기
+            </button>
+            <button class="btn btn-stop-preview hidden" id="btnFadeStop">
+              <i class="fas fa-stop"></i> 정지
+            </button>
+          </div>
+        </div>
+
+        <div class="fade-grid">
+
+          <!-- 페이드 인 -->
+          <div class="fade-group">
+            <div class="fade-group-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableFadeIn" />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-volume-up" style="color:#22c55e"></i> 페이드 인</span>
+              </label>
+              <span class="option-desc">시작 부분이 서서히 커짐 (무음 → 정상)</span>
+            </div>
+            <div id="fadeInOptions" style="opacity:.35;pointer-events:none">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">페이드 인 시간</span>
+                  <span class="slider-val" id="fadeInDurVal">1.0 초</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 짧을수록 빠르게 등장</span>
+                  <span class="dir-right">길수록 천천히 등장 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="fadeInDur" min="0.1" max="10" value="1.0" step="0.1" />
+                <p class="slider-tip">💡 음악 인트로: 2~3초. 효과음 등장: 0.5~1초 권장.</p>
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">페이드 인 곡선</span>
+                  <span class="slider-val" id="fadeInCurveVal">선형 (Linear)</span>
+                </div>
+                <select id="fadeInCurve" class="select-input" style="margin-top:4px">
+                  <option value="linear">선형 (Linear) — 일정한 속도로 커짐</option>
+                  <option value="exponential">지수 (Exponential) — 처음엔 느리다 빠르게 커짐</option>
+                  <option value="logarithmic" selected>로그 (Logarithmic) — 빠르게 커지다 안정 ★자연스러움</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- 페이드 아웃 -->
+          <div class="fade-group">
+            <div class="fade-group-header">
+              <label class="toggle-label">
+                <input type="checkbox" id="enableFadeOut" />
+                <span class="toggle-slider"></span>
+                <span class="option-title"><i class="fas fa-volume-down" style="color:#6c63ff"></i> 페이드 아웃</span>
+              </label>
+              <span class="option-desc">끝 부분이 서서히 작아짐 (정상 → 무음)</span>
+            </div>
+            <div id="fadeOutOptions" style="opacity:.35;pointer-events:none">
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">페이드 아웃 시간</span>
+                  <span class="slider-val" id="fadeOutDurVal">2.0 초</span>
+                </div>
+                <div class="slider-direction">
+                  <span class="dir-left"><i class="fas fa-arrow-left"></i> 짧을수록 빠르게 사라짐</span>
+                  <span class="dir-right">길수록 천천히 사라짐 <i class="fas fa-arrow-right"></i></span>
+                </div>
+                <input type="range" id="fadeOutDur" min="0.1" max="10" value="2.0" step="0.1" />
+                <p class="slider-tip">💡 음악 아웃트로: 3~5초. 짧은 효과음: 0.5~1초 권장.</p>
+              </div>
+              <div class="slider-block">
+                <div class="slider-label-row">
+                  <span class="slider-name">페이드 아웃 곡선</span>
+                  <span class="slider-val" id="fadeOutCurveVal">로그 (Logarithmic)</span>
+                </div>
+                <select id="fadeOutCurve" class="select-input" style="margin-top:4px">
+                  <option value="linear">선형 (Linear) — 일정한 속도로 작아짐</option>
+                  <option value="exponential" selected>지수 (Exponential) — 처음엔 빠르다 천천히 사라짐 ★자연스러움</option>
+                  <option value="logarithmic">로그 (Logarithmic) — 천천히 작아지다 빠르게 사라짐</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
+           STEP 3 : 변환
+      ════════════════════════════════ -->
+      <section class="card step-card" id="step-convert">
+        <div class="step-badge">STEP 3</div>
+        <h2><i class="fas fa-magic"></i> 처리 &amp; 변환</h2>
+
+        <div class="ffmpeg-status" id="engineStatus">
+          <div class="status-row">
+            <i class="fas fa-circle-notch fa-spin" id="engineStatusIcon"></i>
+            <span id="engineStatusText">MP3 인코더 로딩 중...</span>
+          </div>
+          <div class="progress-bar-wrap">
+            <div class="progress-bar" id="engineProgressBar" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="convert-range-info hidden" id="convertRangeInfo">
+          <i class="fas fa-cut"></i>
+          <span id="convertRangeText">선택 구간 변환</span>
+        </div>
+
+        <button class="btn btn-convert" id="btnConvert" disabled>
+          <i class="fas fa-magic"></i>
+          <span id="btnConvertText">노이즈 제거 &amp; MP3 변환 시작</span>
+        </button>
+
+        <div class="process-status hidden" id="processStatus">
+          <div class="process-steps">
+            <div class="process-step" id="ps1">
+              <div class="ps-icon"><i class="fas fa-wave-square"></i></div>
+              <div class="ps-info"><span class="ps-title">오디오 분석</span><span class="ps-desc">WAV 디코딩 중...</span></div>
+              <div class="ps-check"><i class="fas fa-check"></i></div>
+            </div>
+            <div class="process-step" id="ps2">
+              <div class="ps-icon"><i class="fas fa-cut"></i></div>
+              <div class="ps-info"><span class="ps-title">구간 추출</span><span class="ps-desc">선택한 구간 자르기...</span></div>
+              <div class="ps-check"><i class="fas fa-check"></i></div>
+            </div>
+            <div class="process-step" id="ps3">
+              <div class="ps-icon"><i class="fas fa-filter"></i></div>
+              <div class="ps-info"><span class="ps-title">노이즈 제거 &amp; 음질 향상</span><span class="ps-desc">필터 &amp; EQ 적용 중...</span></div>
+              <div class="ps-check"><i class="fas fa-check"></i></div>
+            </div>
+            <div class="process-step" id="ps4">
+              <div class="ps-icon"><i class="fas fa-chart-line"></i></div>
+              <div class="ps-info"><span class="ps-title">페이드 효과 적용</span><span class="ps-desc">페이드 인/아웃 처리 중...</span></div>
+              <div class="ps-check"><i class="fas fa-check"></i></div>
+            </div>
+            <div class="process-step" id="ps5">
+              <div class="ps-icon"><i class="fas fa-file-audio"></i></div>
+              <div class="ps-info"><span class="ps-title">MP3 인코딩</span><span class="ps-desc">lamejs 변환 중...</span></div>
+              <div class="ps-check"><i class="fas fa-check"></i></div>
+            </div>
+          </div>
+          <div class="convert-progress-wrap">
+            <div class="convert-progress-bar" id="convertProgressBar" style="width:0%"></div>
+            <span class="convert-progress-text" id="convertProgressText">0%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ════════════════════════════════
+           STEP 4 : 결과
+      ════════════════════════════════ -->
+      <section class="card step-card hidden" id="step-result">
+        <div class="step-badge success">완료!</div>
+        <h2><i class="fas fa-check-circle"></i> 변환 완료</h2>
+        <div class="result-box">
+          <div class="result-stats">
+            <div class="stat-item">
+              <i class="fas fa-file-audio"></i>
+              <div><span class="stat-label">원본 크기</span><span class="stat-val" id="origSize">—</span></div>
+            </div>
+            <div class="stat-arrow"><i class="fas fa-arrow-right"></i></div>
+            <div class="stat-item highlight">
+              <i class="fas fa-file-audio"></i>
+              <div><span class="stat-label">MP3 크기</span><span class="stat-val" id="convSize">—</span></div>
+            </div>
+            <div class="stat-item">
+              <i class="fas fa-clock"></i>
+              <div><span class="stat-label">구간 길이</span><span class="stat-val" id="convDuration">—</span></div>
+            </div>
+            <div class="stat-item">
+              <i class="fas fa-compress"></i>
+              <div><span class="stat-label">압축률</span><span class="stat-val" id="compRatioResult">—</span></div>
+            </div>
+          </div>
+          <div class="audio-preview">
+            <h3><i class="fas fa-headphones"></i> 결과 미리 듣기</h3>
+            <audio id="resultAudio" controls></audio>
+          </div>
+          <a class="btn btn-download" id="btnDownload" download>
+            <i class="fas fa-download"></i> MP3 다운로드
+          </a>
+          <button class="btn btn-secondary" id="btnReset">
+            <i class="fas fa-redo"></i> 다시 변환
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <div class="toast hidden" id="toast">
+      <i class="fas fa-exclamation-circle"></i>
+      <span id="toastMsg"></span>
+    </div>
+
+    <footer class="app-footer">
+      <div class="footer-top">
+        <i class="fas fa-shield-alt"></i>
+        <span>모든 처리는 브라우저 내부에서만 실행됩니다. 파일이 서버로 전송되지 않습니다.</span>
+      </div>
+      <div class="footer-divider"></div>
+      <div class="footer-brand">
+        <span class="footer-logo">SIMDA</span>
+        <span class="footer-brand-text">본 프로그램은 <strong>심다(SIMDA)</strong>가 제작하였습니다.</span>
+      </div>
+      <p class="footer-disclaimer">
+        변환된 결과물의 음질·호환성·저작권 등에 관한 사항은 사용자 본인의 책임이며,
+        심다(SIMDA)는 변환 결과에 대해 어떠한 법적 책임도 지지 않습니다.
+      </p>
+      <p class="footer-copy">© 2025 SIMDA. All rights reserved.</p>
+    </footer>
+  </div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
