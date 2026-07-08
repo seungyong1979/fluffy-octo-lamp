@@ -214,19 +214,40 @@ async function handleFile(file){
   fileInfoEl.classList.remove('hidden');
   stepResult.classList.add('hidden');
   updateConvertBtn();
+
+  // 대용량 파일 경고 (웹 환경에서 메모리 제한 안내)
+  const MB = file.size / 1048576;
+  if(MB > 200) {
+    showToast(`파일 크기가 ${MB.toFixed(0)}MB입니다. 처리에 시간이 걸릴 수 있습니다.`, 'info', 5000);
+  }
+
   try {
+    fileMetaEl.textContent=`크기: ${formatSize(file.size)} — 디코딩 중...`;
     const ab=await file.arrayBuffer();
-    const ac=new AudioContext();
+    // iOS Safari 등 모바일 브라우저 호환: AudioContext 생성 전 사용자 제스처 불필요 구간에서 처리
+    const ac=new (window.AudioContext||window.webkitAudioContext)();
     decodedBuffer=await ac.decodeAudioData(ab); totalDuration=decodedBuffer.duration; ac.close();
     fileMetaEl.textContent=`크기: ${formatSize(file.size)} | 길이: ${fmtSec(totalDuration)} | ${decodedBuffer.numberOfChannels}채널 | ${decodedBuffer.sampleRate.toLocaleString()} Hz`;
     selStart=0; selEnd=totalDuration;
-    drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    // 파형 그리기는 레이아웃 완료 후 실행 (모바일 레이아웃 안정화)
+    requestAnimationFrame(()=>{
+      drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    });
     updateConvertBtn();
     btnPreviewSel.disabled=false; btnRtPlay.disabled=false; btnAutoOpt.disabled=false;
     btnFadePreview.disabled=false;
     rpStatus.textContent='슬라이더를 조정하면 실시간으로 소리가 바뀝니다';
     autoOptStatus.textContent='';
-  } catch(e){ showToast('WAV 파일 읽기 오류: '+e.message); }
+  } catch(e){
+    let msg = 'WAV 파일 읽기 오류: '+e.message;
+    if(e.name==='EncodingError'||e.message.includes('decode')){
+      msg = '지원하지 않는 WAV 형식입니다. 표준 PCM WAV 파일을 사용해주세요.';
+    } else if(e.message.includes('memory')||e.message.includes('ArrayBuffer')){
+      msg = '파일이 너무 커서 메모리가 부족합니다. 더 작은 파일을 사용해주세요.';
+    }
+    fileMetaEl.textContent='파일 읽기 실패';
+    showToast(msg);
+  }
 }
 
 btnRemoveFile.addEventListener('click', ()=>{
@@ -303,10 +324,11 @@ function updateConvertRangeInfo(){
 /* ══════════════════════════════════════════════
    파형 드래그
 ══════════════════════════════════════════════ */
+/* ── 마우스 드래그 ── */
 waveformWrap.addEventListener('mousedown', e=>{
   if(!decodedBuffer) return; e.preventDefault();
   const rect=waveformWrap.getBoundingClientRect(), x=e.clientX-rect.left, W=rect.width;
-  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W, HZ=12;
+  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W, HZ=16;
   if(Math.abs(x-pS)<HZ) dragMode='left';
   else if(Math.abs(x-pE)<HZ) dragMode='right';
   else{ dragMode='new'; dragStartX=x; selStart=selEnd=clamp((x/W)*totalDuration,0,totalDuration); }
@@ -322,21 +344,44 @@ document.addEventListener('mousemove', e=>{
   updateSelectionUI();
 });
 document.addEventListener('mouseup', ()=>{ dragMode=null; });
+
+/* ── 터치 드래그 (모바일 최적화) ── */
+// 터치 핸들 영역을 더 넓게 (모바일 손가락 고려)
+const TOUCH_HZ = 28; // 터치 허용 오차 픽셀
+
 waveformWrap.addEventListener('touchstart', e=>{
   if(!decodedBuffer) return;
+  // 멀티터치 무시 (구간 선택은 단일 터치)
+  if(e.touches.length > 1) return;
   const touch=e.touches[0], rect=waveformWrap.getBoundingClientRect();
-  dragMode='new'; dragStartX=touch.clientX-rect.left;
-  selStart=selEnd=clamp((dragStartX/rect.width)*totalDuration,0,totalDuration);
+  const x=touch.clientX-rect.left, W=rect.width;
+  const pS=(selStart/totalDuration)*W, pE=(selEnd/totalDuration)*W;
+  if(Math.abs(x-pS)<TOUCH_HZ)      { dragMode='left';  e.preventDefault(); }
+  else if(Math.abs(x-pE)<TOUCH_HZ) { dragMode='right'; e.preventDefault(); }
+  else {
+    dragMode='new'; dragStartX=x;
+    selStart=selEnd=clamp((x/W)*totalDuration,0,totalDuration);
+  }
   updateSelectionUI();
-},{passive:true});
+},{ passive: false });
+
 waveformWrap.addEventListener('touchmove', e=>{
   if(!dragMode||!decodedBuffer) return;
+  if(e.touches.length > 1) return;
+  e.preventDefault(); // 스크롤 방지 (드래그 중)
   const touch=e.touches[0], rect=waveformWrap.getBoundingClientRect();
-  const x=clamp(touch.clientX-rect.left,0,rect.width), t=clamp((x/rect.width)*totalDuration,0,totalDuration);
-  const a=clamp((dragStartX/rect.width)*totalDuration,0,totalDuration);
-  selStart=Math.min(a,t); selEnd=Math.max(a,t); updateSelectionUI();
-},{passive:true});
-waveformWrap.addEventListener('touchend',()=>{ dragMode=null; });
+  const x=clamp(touch.clientX-rect.left,0,rect.width), W=rect.width;
+  const t=clamp((x/W)*totalDuration,0,totalDuration);
+  if(dragMode==='new'){
+    const a=clamp((dragStartX/W)*totalDuration,0,totalDuration);
+    selStart=Math.min(a,t); selEnd=Math.max(a,t);
+  } else if(dragMode==='left')  selStart=clamp(t,0,selEnd-0.05);
+    else if(dragMode==='right') selEnd  =clamp(t,selStart+0.05,totalDuration);
+  updateSelectionUI();
+},{ passive: false });
+
+waveformWrap.addEventListener('touchend', e=>{ dragMode=null; });
+waveformWrap.addEventListener('touchcancel', e=>{ dragMode=null; });
 
 btnSelectAll.addEventListener('click', ()=>{ if(!decodedBuffer) return; selStart=0; selEnd=totalDuration; updateSelectionUI(); });
 rangeStartEl.addEventListener('change', ()=>{ if(!decodedBuffer) return; selStart=clamp(parseFloat(rangeStartEl.value)||0,0,selEnd-0.05); updateSelectionUI(); });
@@ -553,58 +598,10 @@ btnRtPlay.addEventListener('click', ()=>{
 });
 btnRtStop.addEventListener('click', stopRtPlayback);
 
-function buildRtGraph(ctx, buffer, offset, dur){
-  const src=ctx.createBufferSource(); src.buffer=buffer;
-  let node=src; const nodes={};
-  if($('enableNoiseGate').checked){
-    const g=ctx.createDynamicsCompressor(); g.threshold.value=parseFloat($('noiseThreshold').value);
-    g.knee.value=3; g.ratio.value=20; g.attack.value=0.001; g.release.value=0.1;
-    node.connect(g); node=g; nodes.gate=g;
-  }
-  if($('enableHighpass').checked){
-    const hp=ctx.createBiquadFilter(); hp.type='highpass';
-    hp.frequency.value=parseFloat($('highpassFreq').value); hp.Q.value=0.7;
-    node.connect(hp); node=hp; nodes.hp=hp;
-  }
-  if($('enableLowpass').checked){
-    const lp=ctx.createBiquadFilter(); lp.type='lowpass';
-    lp.frequency.value=parseFloat($('lowpassFreq').value); lp.Q.value=0.7;
-    node.connect(lp); node=lp; nodes.lp=lp;
-  }
-  if($('enableEQ').checked){
-    const eL=ctx.createBiquadFilter(); eL.type='lowshelf'; eL.frequency.value=200; eL.gain.value=parseFloat($('eqLow').value);
-    node.connect(eL); node=eL; nodes.eqLow=eL;
-    const eM=ctx.createBiquadFilter(); eM.type='peaking'; eM.frequency.value=1000; eM.Q.value=1; eM.gain.value=parseFloat($('eqMid').value);
-    node.connect(eM); node=eM; nodes.eqMid=eM;
-    const eH=ctx.createBiquadFilter(); eH.type='highshelf'; eH.frequency.value=8000; eH.gain.value=parseFloat($('eqHigh').value);
-    node.connect(eH); node=eH; nodes.eqHigh=eH;
-  }
-  if($('enableCompressor').checked){
-    const c=ctx.createDynamicsCompressor();
-    c.threshold.value=parseFloat($('compThreshold').value); c.ratio.value=parseFloat($('compRatio').value);
-    c.knee.value=parseFloat($('compKnee').value); c.attack.value=0.003; c.release.value=0.25;
-    node.connect(c); node=c; nodes.comp=c;
-  }
-  // 페이드 gain
-  const gain=ctx.createGain(); gain.gain.setValueAtTime(enableFadeIn.checked?0:1, ctx.currentTime);
-  const now=ctx.currentTime;
-  if(enableFadeIn.checked){
-    const fd=Math.min(parseFloat(fadeInDurEl.value),dur*0.9);
-    applyFadeCurveToGain(gain.gain, now, now+fd, fadeInCurveEl.value, 0, 1, ctx);
-  }
-  if(enableFadeOut.checked){
-    const fd=Math.min(parseFloat(fadeOutDurEl.value),dur*0.9);
-    applyFadeCurveToGain(gain.gain, now+dur-fd, now+dur, fadeOutCurveEl.value, 1, 0, ctx);
-  }
-  node.connect(gain); gain.connect(ctx.destination);
-  src.start(0, offset, dur);
-  return { src, nodes };
-}
-
 function startRtPlayback(resumeOffset){
   stopRtPlayback();
   if(!decodedBuffer) return;
-  rtAudioCtx=new AudioContext();
+  rtAudioCtx=new (window.AudioContext||window.webkitAudioContext)();
   const offset=(resumeOffset!==undefined)?resumeOffset:selStart, dur=selEnd-offset;
   if(dur<=0) return;
   const {src,nodes}=buildRtGraph(rtAudioCtx, decodedBuffer, offset, dur);
@@ -622,15 +619,6 @@ function startRtPlayback(resumeOffset){
   };
   rtRafId=requestAnimationFrame(tick);
   src.onended=()=>{ if(rtPlaying) stopRtPlayback(); };
-}
-function stopRtPlayback(){
-  rtPlaying=false;
-  if(rtSource)  { try{ rtSource.stop(); }catch(e){} rtSource=null; }
-  if(rtAudioCtx){ rtAudioCtx.close(); rtAudioCtx=null; }
-  if(rtRafId)   { cancelAnimationFrame(rtRafId); rtRafId=null; }
-  rtNodes={}; playhead.classList.remove('visible');
-  btnRtPlay.classList.remove('hidden'); btnRtStop.classList.add('hidden');
-  rpStatus.textContent=decodedBuffer?'슬라이더를 조정하면 실시간으로 소리가 바뀝니다':'파일을 선택하면 활성화됩니다';
 }
 function restartRtPlayback(){
   if(!rtPlaying||!decodedBuffer) return;
@@ -713,26 +701,79 @@ function applyAutoSettings(r){
 }
 
 /* ══════════════════════════════════════════════
-   lamejs 로드
+   AI 노이즈 슬라이더 바인딩
+══════════════════════════════════════════════ */
+bindSlider('aiStrength','aiStrengthVal', v=>`${v}%`);
+
+// AI 노이즈 토글
+const enableAINoise = $('enableAINoise');
+const aiNoiseOptions = $('aiNoiseOptions');
+const aiStatusIcon = $('aiStatusIcon');
+const aiStatusText = $('aiStatusText');
+
+enableAINoise.addEventListener('change', async ()=>{
+  if(enableAINoise.checked){
+    aiNoiseOptions.style.opacity='1';
+    aiNoiseOptions.style.pointerEvents='';
+    // WASM 미리 초기화
+    if(window.RNNoiseProcessor){
+      aiStatusIcon.className='fas fa-circle-notch fa-spin';
+      aiStatusText.textContent='AI 엔진 초기화 중...';
+      try{
+        await RNNoiseProcessor.initRNNoise();
+        aiStatusIcon.className='fas fa-check-circle';
+        aiStatusText.textContent='RNNoise AI 엔진 준비 완료 ✓';
+      }catch(e){
+        aiStatusIcon.className='fas fa-exclamation-circle';
+        aiStatusText.textContent='AI 엔진 로드 실패 (기본 노이즈 게이트 사용)';
+        enableAINoise.checked=false;
+        aiNoiseOptions.style.opacity='0.35';
+        aiNoiseOptions.style.pointerEvents='none';
+      }
+    }
+  } else {
+    aiNoiseOptions.style.opacity='0.35';
+    aiNoiseOptions.style.pointerEvents='none';
+  }
+});
+
+/* ══════════════════════════════════════════════
+   lamejs 로드 (로컬 번들 우선, CDN 폴백)
 ══════════════════════════════════════════════ */
 async function loadLame(){
+  // 이미 로컬 script 태그로 로드된 경우 즉시 완료
+  if(typeof lamejs !== 'undefined'){
+    lameLoaded = true;
+    engineProgressBar.style.width='100%';
+    engineStatusIcon.className='fas fa-check-circle';
+    engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
+    updateConvertBtn(); return;
+  }
   return new Promise((resolve,reject)=>{
     if(lameLoaded){ resolve(); return; }
     engineStatusText.textContent='MP3 인코더(lamejs) 로딩 중...';
     engineProgressBar.style.width='20%';
-    const s=document.createElement('script');
-    s.src='https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';
-    s.onload=()=>{
-      if(typeof lamejs!=='undefined'){
-        lameLoaded=true;
-        engineProgressBar.style.width='100%';
-        engineStatusIcon.className='fas fa-check-circle';
-        engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
-        updateConvertBtn(); resolve();
-      } else reject(new Error('lamejs 객체 없음'));
-    };
-    s.onerror=()=>reject(new Error('lamejs 로드 실패'));
-    document.head.appendChild(s);
+
+    // 로컬 파일 시도 → 실패 시 CDN 폴백
+    function tryLoad(src, onFail){
+      const s=document.createElement('script');
+      s.src=src;
+      s.onload=()=>{
+        if(typeof lamejs!=='undefined'){
+          lameLoaded=true;
+          engineProgressBar.style.width='100%';
+          engineStatusIcon.className='fas fa-check-circle';
+          engineStatusText.textContent='MP3 인코더 준비 완료 ✓';
+          updateConvertBtn(); resolve();
+        } else { if(onFail) onFail(); else reject(new Error('lamejs 객체 없음')); }
+      };
+      s.onerror=()=>{ if(onFail) onFail(); else reject(new Error('lamejs 로드 실패')); };
+      document.head.appendChild(s);
+    }
+    tryLoad('js/lame.min.js', ()=>{
+      engineStatusText.textContent='CDN에서 MP3 인코더 로딩 중...';
+      tryLoad('https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js', null);
+    });
   });
 }
 
@@ -763,9 +804,20 @@ btnConvert.addEventListener('click', async ()=>{
     const clipBuf=extractRegion(fullBuf,selStart,selEnd);
     setStep(2,'done'); setProgress(35); await sleep(80);
 
-    // Step3: 노이즈 제거 & 음질 향상
+    // Step3: AI 노이즈 제거 (선택적) + 음질 향상
     setStep(3,'active'); setProgress(38,'노이즈 제거 & 음질 향상 중...');
-    const processed=await processAudio(clipBuf);
+    let clipBufForProcess = clipBuf;
+    if($('enableAINoise').checked && window.RNNoiseProcessor){
+      try{
+        const strength = parseFloat($('aiStrength').value) / 100;
+        clipBufForProcess = await RNNoiseProcessor.applyRNNoise(clipBuf, strength, p=>{
+          setProgress(38 + p * 0.15, `AI 노이즈 제거 중... ${Math.round(p)}%`);
+        });
+      }catch(e){
+        console.warn('RNNoise 실패, 기본 처리로 대체:', e.message);
+      }
+    }
+    const processed=await processAudio(clipBufForProcess);
     setStep(3,'done'); setProgress(60); await sleep(80);
 
     // Step4: 페이드 처리
@@ -898,6 +950,9 @@ function float32ToInt16(f32){
 /* ══════════════════════════════════════════════
    결과 표시
 ══════════════════════════════════════════════ */
+let _lastResultBlob = null; // A/B 비교용
+let _lastResultSel  = {start:0,end:0};
+
 function showResult(baseName,blob,duration){
   const url=URL.createObjectURL(blob);
   origSizeEl.textContent=formatSize(currentFile.size);
@@ -907,14 +962,390 @@ function showResult(baseName,blob,duration){
   compRatioResultEl.textContent=ratio>0?`${ratio}% 감소`:`${Math.abs(ratio)}% 증가`;
   resultAudio.src=url; btnDownload.href=url;
   btnDownload.download=`${baseName}_enhanced.mp3`;
+  // A/B 비교 초기화
+  _lastResultBlob = blob;
+  _lastResultSel  = {start:selStart, end:selEnd};
+  initABCompare(blob);
   stepResult.classList.remove('hidden'); stepResult.scrollIntoView({behavior:'smooth',block:'start'});
 }
+
+/* ══════════════════════════════════════════════════════════════
+   스펙트럼 분석기 연동
+   buildRtGraph() 결과의 analyser 노드를 스펙트럼에 연결
+══════════════════════════════════════════════════════════════ */
+const spectrumCanvas = $('spectrumCanvas');
+let _specAnalyzer = null;
+let _specMode = 'combined';
+
+// 모드 전환 버튼
+document.querySelectorAll('.btn-mode').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.btn-mode').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    _specMode = btn.dataset.mode;
+    if(_specAnalyzer){ _specAnalyzer.mode = _specMode; }
+  });
+});
+
+/** 실시간 재생 시작 시 스펙트럼 연결 */
+function attachSpectrumToRtPlayback(audioCtx, analyserNode){
+  if(!spectrumCanvas) return;
+  if(_specAnalyzer) _specAnalyzer.disconnect();
+  _specAnalyzer = new SpectrumAnalyzer(spectrumCanvas, _specMode);
+  // analyserNode를 spectrum에 직접 연결 (AnalyserNode는 analyserNode 자체)
+  _specAnalyzer.analyser = analyserNode;
+  _specAnalyzer.active = true;
+  _specAnalyzer._peakDecay = new Array(analyserNode.frequencyBinCount).fill(0);
+  _specAnalyzer._peakHold  = new Array(analyserNode.frequencyBinCount).fill(0);
+  _specAnalyzer._render();
+}
+function detachSpectrum(){
+  if(_specAnalyzer){ _specAnalyzer.stop(); }
+}
+
+/* ══════════════════════════════════════════════
+   실시간 재생 스펙트럼 연동 패치
+   buildRtGraph에 AnalyserNode 주입
+══════════════════════════════════════════════ */
+const _origBuildRtGraph = buildRtGraph;
+// buildRtGraph를 래핑해 analyserNode를 중간에 삽입
+function buildRtGraph(ctx, buffer, offset, dur){
+  const nch = buffer.numberOfChannels;
+  const src=ctx.createBufferSource(); src.buffer=buffer;
+  let node=src; const nodes={};
+
+  if($('enableNoiseGate').checked){
+    const g=ctx.createDynamicsCompressor(); g.threshold.value=parseFloat($('noiseThreshold').value);
+    g.knee.value=3; g.ratio.value=20; g.attack.value=0.001; g.release.value=0.1;
+    node.connect(g); node=g; nodes.gate=g;
+  }
+  if($('enableHighpass').checked){
+    const hp=ctx.createBiquadFilter(); hp.type='highpass';
+    hp.frequency.value=parseFloat($('highpassFreq').value); hp.Q.value=0.7;
+    node.connect(hp); node=hp; nodes.hp=hp;
+  }
+  if($('enableLowpass').checked){
+    const lp=ctx.createBiquadFilter(); lp.type='lowpass';
+    lp.frequency.value=parseFloat($('lowpassFreq').value); lp.Q.value=0.7;
+    node.connect(lp); node=lp; nodes.lp=lp;
+  }
+  if($('enableEQ').checked){
+    const eL=ctx.createBiquadFilter(); eL.type='lowshelf'; eL.frequency.value=200; eL.gain.value=parseFloat($('eqLow').value);
+    node.connect(eL); node=eL; nodes.eqLow=eL;
+    const eM=ctx.createBiquadFilter(); eM.type='peaking'; eM.frequency.value=1000; eM.Q.value=1; eM.gain.value=parseFloat($('eqMid').value);
+    node.connect(eM); node=eM; nodes.eqMid=eM;
+    const eH=ctx.createBiquadFilter(); eH.type='highshelf'; eH.frequency.value=8000; eH.gain.value=parseFloat($('eqHigh').value);
+    node.connect(eH); node=eH; nodes.eqHigh=eH;
+  }
+  if($('enableCompressor').checked){
+    const c=ctx.createDynamicsCompressor();
+    c.threshold.value=parseFloat($('compThreshold').value); c.ratio.value=parseFloat($('compRatio').value);
+    c.knee.value=parseFloat($('compKnee').value); c.attack.value=0.003; c.release.value=0.25;
+    node.connect(c); node=c; nodes.comp=c;
+  }
+
+  // ── 스펙트럼 분석기 ──
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0.8;
+  analyser.minDecibels = -100;
+  analyser.maxDecibels = -10;
+  node.connect(analyser); node = analyser;
+  nodes._analyser = analyser;
+
+  const gain=ctx.createGain(); gain.gain.setValueAtTime(enableFadeIn.checked?0:1, ctx.currentTime);
+  const now=ctx.currentTime;
+  if(enableFadeIn.checked){
+    const fd=Math.min(parseFloat(fadeInDurEl.value),dur*0.9);
+    applyFadeCurveToGain(gain.gain, now, now+fd, fadeInCurveEl.value, 0, 1, ctx);
+  }
+  if(enableFadeOut.checked){
+    const fd=Math.min(parseFloat(fadeOutDurEl.value),dur*0.9);
+    applyFadeCurveToGain(gain.gain, now+dur-fd, now+dur, fadeOutCurveEl.value, 1, 0, ctx);
+  }
+  node.connect(gain); gain.connect(ctx.destination);
+  src.start(0, offset, dur);
+
+  // 스펙트럼 시작
+  attachSpectrumToRtPlayback(ctx, analyser);
+  return { src, nodes };
+}
+
+/* ── stopRtPlayback에 스펙트럼 정지 연동 ── */
+const _origStopRt = stopRtPlayback;
+function stopRtPlayback(){
+  detachSpectrum();
+  rtPlaying=false;
+  if(rtSource)  { try{ rtSource.stop(); }catch(e){} rtSource=null; }
+  if(rtAudioCtx){ rtAudioCtx.close(); rtAudioCtx=null; }
+  if(rtRafId)   { cancelAnimationFrame(rtRafId); rtRafId=null; }
+  rtNodes={}; playhead.classList.remove('visible');
+  btnRtPlay.classList.remove('hidden'); btnRtStop.classList.add('hidden');
+  rpStatus.textContent=decodedBuffer?'슬라이더를 조정하면 실시간으로 소리가 바뀝니다':'파일을 선택하면 활성화됩니다';
+}
+
+/* ══════════════════════════════════════════════
+   A/B 비교 재생
+══════════════════════════════════════════════ */
+const btnABa=$('btnABa'), btnABb=$('btnABb');
+const btnABplay=$('btnABplay'), btnABstop=$('btnABstop');
+const abProgressBar=$('abProgressBar'), abTime=$('abTime');
+const abIndicator=$('abIndicator'), abBadge=$('abBadge'), abNowText=$('abNowText');
+
+let abMode='a'; // 'a'=원본, 'b'=변환
+let abPlaying=false, abAudioCtx=null, abSource=null, abRafId=null;
+let abOrigBuffer=null, abConvAudio=null; // 원본 AudioBuffer, 변환 Audio element
+
+function initABCompare(convBlob){
+  abConvAudio = convBlob;
+  // 현재 decodedBuffer의 선택 구간 슬라이스를 원본으로 사용
+  abOrigBuffer = null; // 실제 재생 시 추출
+  setABMode('a');
+}
+
+function setABMode(mode){
+  abMode=mode;
+  btnABa.classList.toggle('active', mode==='a');
+  btnABb.classList.toggle('active', mode==='b');
+  abBadge.textContent = mode.toUpperCase();
+  abBadge.className = `ab-badge${mode==='b'?' b':''}`;
+  abNowText.textContent = mode==='a' ? '원본 WAV 재생 중' : '변환 MP3 재생 중';
+  abIndicator.className = `ab-indicator${abPlaying?' playing-'+mode:''}`;
+  // 재생 중이면 즉시 전환
+  if(abPlaying){ stopABPlay(); startABPlay(); }
+}
+
+btnABa.addEventListener('click', ()=>setABMode('a'));
+btnABb.addEventListener('click', ()=>setABMode('b'));
+btnABplay.addEventListener('click', ()=>{ if(abPlaying) stopABPlay(); else startABPlay(); });
+btnABstop.addEventListener('click', stopABPlay);
+
+async function startABPlay(){
+  if(!decodedBuffer && !abConvAudio) return;
+  stopRtPlayback(); stopPreview(); stopFadePreview();
+  abPlaying=true;
+  btnABplay.classList.add('hidden'); btnABstop.classList.remove('hidden');
+  abIndicator.className=`ab-indicator playing-${abMode}`;
+
+  if(abMode==='a'){
+    // 원본 WAV 재생 (선택 구간)
+    abAudioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    const src=abAudioCtx.createBufferSource();
+    src.buffer=decodedBuffer;
+
+    // 스펙트럼 연결
+    const analyser=abAudioCtx.createAnalyser();
+    analyser.fftSize=2048; analyser.smoothingTimeConstant=0.8;
+    analyser.minDecibels=-100; analyser.maxDecibels=-10;
+    src.connect(analyser); analyser.connect(abAudioCtx.destination);
+    attachSpectrumToRtPlayback(abAudioCtx, analyser);
+
+    const dur=_lastResultSel.end-_lastResultSel.start;
+    const startAt=abAudioCtx.currentTime;
+    src.start(0, _lastResultSel.start, dur);
+    abSource=src;
+
+    const tick=()=>{
+      if(!abPlaying) return;
+      const el=abAudioCtx.currentTime-startAt;
+      abProgressBar.style.width=`${Math.min(el/dur*100,100)}%`;
+      abTime.textContent=fmtSec(Math.min(el,dur));
+      if(el<dur) abRafId=requestAnimationFrame(tick); else stopABPlay();
+    };
+    abRafId=requestAnimationFrame(tick);
+    src.onended=()=>{ if(abPlaying) stopABPlay(); };
+
+  } else {
+    // 변환 MP3 재생 (Web Audio로 디코딩)
+    try{
+      abAudioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      const ab=await abConvAudio.arrayBuffer();
+      const decoded=await abAudioCtx.decodeAudioData(ab);
+      const src=abAudioCtx.createBufferSource();
+      src.buffer=decoded;
+
+      const analyser=abAudioCtx.createAnalyser();
+      analyser.fftSize=2048; analyser.smoothingTimeConstant=0.8;
+      analyser.minDecibels=-100; analyser.maxDecibels=-10;
+      src.connect(analyser); analyser.connect(abAudioCtx.destination);
+      attachSpectrumToRtPlayback(abAudioCtx, analyser);
+
+      const dur=decoded.duration;
+      const startAt=abAudioCtx.currentTime;
+      src.start(0);
+      abSource=src;
+
+      const tick=()=>{
+        if(!abPlaying) return;
+        const el=abAudioCtx.currentTime-startAt;
+        abProgressBar.style.width=`${Math.min(el/dur*100,100)}%`;
+        abTime.textContent=fmtSec(Math.min(el,dur));
+        if(el<dur) abRafId=requestAnimationFrame(tick); else stopABPlay();
+      };
+      abRafId=requestAnimationFrame(tick);
+      src.onended=()=>{ if(abPlaying) stopABPlay(); };
+    }catch(e){ stopABPlay(); showToast('A/B 재생 오류: '+e.message); }
+  }
+}
+
+function stopABPlay(){
+  abPlaying=false;
+  detachSpectrum();
+  if(abSource)   { try{ abSource.stop(); }catch(e){} abSource=null; }
+  if(abAudioCtx) { abAudioCtx.close(); abAudioCtx=null; }
+  if(abRafId)    { cancelAnimationFrame(abRafId); abRafId=null; }
+  abProgressBar.style.width='0%';
+  abTime.textContent='0.0s';
+  abIndicator.className='ab-indicator';
+  btnABplay.classList.remove('hidden'); btnABstop.classList.add('hidden');
+}
+
+/* ══════════════════════════════════════════════
+   배치 변환
+══════════════════════════════════════════════ */
+const batchFileInput=$('batchFileInput');
+const batchQueue=$('batchQueue'), batchList=$('batchList');
+const batchQueueCount=$('batchQueueCount');
+const btnBatchAdd=$('btnBatchAdd'), btnBatchClear=$('btnBatchClear');
+const btnBatchConvert=$('btnBatchConvert'), btnBatchText=$('btnBatchText');
+const batchProgressWrap=$('batchProgressWrap');
+const batchProgressBar=$('batchProgressBar'), batchProgressLabel=$('batchProgressLabel'), batchProgressCount=$('batchProgressCount');
+const btnBatchDownload=$('btnBatchDownload');
+
+let batchFiles=[]; // [{file, id, status}]
+let batchRunning=false;
+
+batchFileInput.addEventListener('change', ()=>{
+  const files=Array.from(batchFileInput.files);
+  files.forEach(f=>{
+    if(f.name.toLowerCase().endsWith('.wav')||f.type.includes('wav')){
+      if(!batchFiles.find(b=>b.file.name===f.name&&b.file.size===f.size)){
+        batchFiles.push({file:f, id:Date.now()+Math.random(), status:'pending'});
+      }
+    }
+  });
+  batchFileInput.value='';
+  renderBatchList();
+});
+
+btnBatchClear.addEventListener('click', ()=>{
+  if(batchRunning) return;
+  batchFiles=[];
+  renderBatchList();
+});
+
+function renderBatchList(){
+  batchList.innerHTML='';
+  batchFiles.forEach((item,idx)=>{
+    const div=document.createElement('div');
+    div.className=`batch-item${item.status==='done'?' done':item.status==='error'?' error':item.status==='active'?' active':''}`;
+    div.dataset.id=item.id;
+    const iconMap={pending:'fas fa-file-audio',active:'fas fa-circle-notch fa-spin',done:'fas fa-check-circle',error:'fas fa-exclamation-circle'};
+    div.innerHTML=`
+      <div class="batch-item-icon"><i class="${iconMap[item.status]||'fas fa-file-audio'}"></i></div>
+      <div class="batch-item-info">
+        <div class="batch-item-name">${item.file.name}</div>
+        <div class="batch-item-meta">${formatSize(item.file.size)}${item.outName?' → '+item.outName:''}</div>
+      </div>
+      ${!batchRunning?`<button class="batch-item-remove" data-idx="${idx}"><i class="fas fa-times"></i></button>`:''}
+    `;
+    batchList.appendChild(div);
+  });
+  // 제거 버튼
+  batchList.querySelectorAll('.batch-item-remove').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const idx=parseInt(btn.dataset.idx);
+      batchFiles.splice(idx,1);
+      renderBatchList();
+    });
+  });
+  // 카운트/표시
+  const count=batchFiles.length;
+  batchQueueCount.textContent=`${count}개 파일`;
+  batchQueue.classList.toggle('hidden', count===0);
+  btnBatchConvert.disabled = count===0 || !lameLoaded || batchRunning;
+  btnBatchDownload.classList.add('hidden');
+}
+
+btnBatchConvert.addEventListener('click', async ()=>{
+  if(!lameLoaded||batchFiles.length===0||batchRunning) return;
+  batchRunning=true;
+  btnBatchConvert.disabled=true;
+  btnBatchText.textContent='변환 중...';
+  batchProgressWrap.classList.remove('hidden');
+  btnBatchDownload.classList.add('hidden');
+
+  const zip=new JSZip();
+  const total=batchFiles.length;
+  let done=0;
+
+  // 설정 스냅샷
+  const bitrate=parseInt($('mp3Bitrate').value);
+  const sampleRate=parseInt($('mp3SampleRate').value);
+
+  for(let i=0;i<total;i++){
+    const item=batchFiles[i];
+    item.status='active';
+    renderBatchList();
+    batchProgressLabel.textContent=`변환 중: ${item.file.name}`;
+    batchProgressCount.textContent=`${i+1} / ${total}`;
+    batchProgressBar.style.width=`${(i/total)*100}%`;
+
+    try{
+      const ab=await item.file.arrayBuffer();
+      const tmpCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate});
+      const fullBuf=await tmpCtx.decodeAudioData(ab.slice(0)); tmpCtx.close();
+      // 전체 구간 변환
+      const dur=fullBuf.duration;
+      const clipBuf=extractRegion(fullBuf,0,dur);
+      let processed=clipBuf;
+      if($('enableAINoise').checked && window.RNNoiseProcessor){
+        try{
+          const strength=parseFloat($('aiStrength').value)/100;
+          processed=await RNNoiseProcessor.applyRNNoise(clipBuf, strength);
+        }catch(e){}
+      }
+      processed=await processAudio(processed);
+      const faded=applyFadeToBuffer(processed);
+      const blob=await new Promise(res=>setTimeout(()=>res(encodeMP3(faded,bitrate)),10));
+      const outName=item.file.name.replace(/\.[^.]+$/,'')+'_enhanced.mp3';
+      item.outName=outName;
+      zip.file(outName, await blob.arrayBuffer());
+      item.status='done';
+    }catch(e){
+      item.status='error';
+      item.outName='변환 실패';
+    }
+    done++;
+    renderBatchList();
+    await sleep(20);
+  }
+
+  batchProgressBar.style.width='100%';
+  batchProgressLabel.textContent=`완료! ${done}개 변환됨`;
+  batchProgressCount.textContent=`${done} / ${total}`;
+
+  // ZIP 생성 및 다운로드 링크
+  try{
+    const zipBlob=await zip.generateAsync({type:'blob', compression:'DEFLATE'});
+    const url=URL.createObjectURL(zipBlob);
+    btnBatchDownload.href=url;
+    btnBatchDownload.download=`simda_batch_${done}files.zip`;
+    btnBatchDownload.classList.remove('hidden');
+    showToast(`${done}개 파일 변환 완료! ZIP 다운로드 버튼을 클릭하세요.`,'info',6000);
+  }catch(e){ showToast('ZIP 생성 실패: '+e.message); }
+
+  batchRunning=false;
+  btnBatchConvert.disabled=false;
+  btnBatchText.textContent='배치 변환 시작';
+  renderBatchList();
+});
 
 /* ══════════════════════════════════════════════
    리셋
 ══════════════════════════════════════════════ */
 btnReset.addEventListener('click', ()=>{
-  stopRtPlayback(); stopPreview(); stopFadePreview();
+  stopRtPlayback(); stopPreview(); stopFadePreview(); stopABPlay();
   currentFile=null; decodedBuffer=null;
   fileInfoEl.classList.add('hidden'); fileInput.value='';
   stepResult.classList.add('hidden'); processStatus.classList.add('hidden');
@@ -951,6 +1382,29 @@ function showToast(msg,type='error',dur=4000){
   toastMsg.textContent=msg; toast.className=`toast${type==='info'?' info':''}`;
   clearTimeout(_tt); _tt=setTimeout(()=>toast.classList.add('hidden'),dur);
 }
+
+/* ══════════════════════════════════════════════
+   창 리사이즈 시 파형 재그리기 (반응형)
+══════════════════════════════════════════════ */
+let _resizeTimer=null;
+window.addEventListener('resize', ()=>{
+  clearTimeout(_resizeTimer);
+  _resizeTimer=setTimeout(()=>{
+    if(decodedBuffer){
+      drawWaveform(); drawTimeline(); updateSelectionUI(); drawFadePreview();
+    } else {
+      drawFadePreview();
+    }
+  }, 200);
+});
+
+/* ══════════════════════════════════════════════
+   iOS Safari AudioContext 자동 재개 (사용자 제스처 후)
+══════════════════════════════════════════════ */
+document.addEventListener('touchstart', ()=>{
+  // iOS에서 AudioContext가 suspended 상태일 때 resume
+  if(rtAudioCtx && rtAudioCtx.state === 'suspended') rtAudioCtx.resume();
+}, { once: false, passive: true });
 
 /* ══════════════════════════════════════════════
    초기화
